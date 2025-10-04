@@ -5,33 +5,58 @@ import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Send, Loader2, ArrowLeft } from "lucide-react";
 import { LucideIcon } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 interface Message {
   id: string;
   text: string;
   sender: "user" | "manny";
-  timestamp: Date;
+  timestamp: Date | string;
+  categoryId: string;
 }
 
 interface ChatInterfaceProps {
+  categoryId: string;
   categoryTitle: string;
   categoryIcon: LucideIcon;
   categoryColor: string;
   onBack: () => void;
 }
 
-export function ChatInterface({ categoryTitle, categoryIcon: Icon, categoryColor, onBack }: ChatInterfaceProps) {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: "welcome",
-      text: `Olá! Sou a MANNY e estou aqui para ajudar você com ${categoryTitle}. Como posso te ajudar hoje?`,
-      sender: "manny",
-      timestamp: new Date(),
-    },
-  ]);
+export function ChatInterface({ categoryId, categoryTitle, categoryIcon: Icon, categoryColor, onBack }: ChatInterfaceProps) {
   const [input, setInput] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { toast } = useToast();
+
+  // Load chat history
+  const { data: messages = [], isLoading } = useQuery<Message[]>({
+    queryKey: ["/api/messages", categoryId],
+  });
+
+  // Send message mutation
+  const sendMessageMutation = useMutation({
+    mutationFn: async (text: string) => {
+      const response = await apiRequest("POST", "/api/chat", {
+        categoryId,
+        text,
+        sender: "user",
+      });
+      return await response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/messages", categoryId] });
+    },
+    onError: (error) => {
+      toast({
+        title: "Erro ao enviar mensagem",
+        description: "Não foi possível processar sua mensagem. Tente novamente.",
+        variant: "destructive",
+      });
+      console.error("Error sending message:", error);
+    },
+  });
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -39,31 +64,23 @@ export function ChatInterface({ categoryTitle, categoryIcon: Icon, categoryColor
     }
   }, [messages]);
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
-
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      text: input,
-      sender: "user",
-      timestamp: new Date(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
-    setIsTyping(true);
-
-    // Simulated response - in real app, this would call Gemini API
-    setTimeout(() => {
-      const mannyMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        text: `Entendi sua dúvida sobre "${input}". Como mentora, vou te ajudar com isso! 💅 (Aqui a resposta virá da API Gemini quando implementarmos o backend)`,
-        sender: "manny",
+  // Add welcome message if no messages
+  const displayMessages = messages.length === 0 && !isLoading
+    ? [{
+        id: "welcome",
+        text: `Olá! Sou a MANNY e estou aqui para ajudar você com ${categoryTitle}. Como posso te ajudar hoje?`,
+        sender: "manny" as const,
         timestamp: new Date(),
-      };
-      setMessages((prev) => [...prev, mannyMessage]);
-      setIsTyping(false);
-    }, 1500);
+        categoryId,
+      }]
+    : messages;
+
+  const handleSend = async () => {
+    if (!input.trim() || sendMessageMutation.isPending) return;
+
+    const messageText = input;
+    setInput("");
+    await sendMessageMutation.mutateAsync(messageText);
   };
 
   return (
@@ -86,41 +103,49 @@ export function ChatInterface({ categoryTitle, categoryIcon: Icon, categoryColor
 
       <ScrollArea className="flex-1 p-4" ref={scrollRef}>
         <div className="space-y-4 max-w-3xl mx-auto">
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={`flex ${message.sender === "user" ? "justify-end" : "justify-start"}`}
-            >
-              <Card
-                className={`p-4 max-w-[80%] ${
-                  message.sender === "user"
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-card"
-                }`}
-              >
-                <p className="text-sm">{message.text}</p>
-                <p className={`text-xs mt-2 ${
-                  message.sender === "user" 
-                    ? "text-primary-foreground/70" 
-                    : "text-muted-foreground"
-                }`}>
-                  {message.timestamp.toLocaleTimeString("pt-BR", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </p>
-              </Card>
+          {isLoading ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
-          ))}
-          {isTyping && (
-            <div className="flex justify-start">
-              <Card className="p-4">
-                <div className="flex items-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <p className="text-sm text-muted-foreground">MANNY está digitando...</p>
+          ) : (
+            <>
+              {displayMessages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`flex ${message.sender === "user" ? "justify-end" : "justify-start"}`}
+                >
+                  <Card
+                    className={`p-4 max-w-[80%] ${
+                      message.sender === "user"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-card"
+                    }`}
+                  >
+                    <p className="text-sm whitespace-pre-wrap">{message.text}</p>
+                    <p className={`text-xs mt-2 ${
+                      message.sender === "user" 
+                        ? "text-primary-foreground/70" 
+                        : "text-muted-foreground"
+                    }`}>
+                      {new Date(message.timestamp).toLocaleTimeString("pt-BR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </p>
+                  </Card>
                 </div>
-              </Card>
-            </div>
+              ))}
+              {sendMessageMutation.isPending && (
+                <div className="flex justify-start">
+                  <Card className="p-4">
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <p className="text-sm text-muted-foreground">MANNY está digitando...</p>
+                    </div>
+                  </Card>
+                </div>
+              )}
+            </>
           )}
         </div>
       </ScrollArea>
@@ -131,12 +156,13 @@ export function ChatInterface({ categoryTitle, categoryIcon: Icon, categoryColor
             placeholder="Digite sua mensagem..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
+            onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSend()}
             data-testid="input-message"
+            disabled={sendMessageMutation.isPending}
           />
           <Button
             onClick={handleSend}
-            disabled={!input.trim() || isTyping}
+            disabled={!input.trim() || sendMessageMutation.isPending}
             data-testid="button-send"
           >
             <Send className="h-4 w-4" />

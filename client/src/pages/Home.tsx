@@ -81,6 +81,7 @@ export default function Home() {
   if (selectedCategory) {
     return (
       <ChatInterface
+        categoryId={selectedCategory.id}
         categoryTitle={selectedCategory.title}
         categoryIcon={selectedCategory.icon}
         categoryColor={selectedCategory.color}
